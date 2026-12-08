@@ -1,5 +1,6 @@
 """System tray integration for WizLight."""
 
+import sys
 import threading
 from pathlib import Path
 from typing import Callable, Optional
@@ -214,6 +215,12 @@ class SystemTrayManager:
             self._create_menu()
         )
         
+        # macOS: AppKit status items must be created on the main thread, which Tk's
+        # mainloop already drives, so attach to it instead of spinning up a thread.
+        if sys.platform == "darwin":
+            self._icon.run_detached()
+            return
+
         # Run in background thread
         self._thread = threading.Thread(target=self._icon.run, daemon=True)
         self._thread.start()

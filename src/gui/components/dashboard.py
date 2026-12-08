@@ -183,8 +183,9 @@ class BulbCard(ctk.CTkFrame):
             self._toggle_btn.configure(text="OFF", fg_color="gray50", state="normal")
         
         # Status text
+        has_rgb = bool(self.bulb.color) and all(v is not None for v in self.bulb.color)
         if self.bulb.is_on:
-            if self.bulb.color:
+            if has_rgb:
                 r, g, b = self.bulb.color
                 self._status_label.configure(text=f"RGB({r}, {g}, {b})")
             elif self.bulb.color_temp:
@@ -195,7 +196,7 @@ class BulbCard(ctk.CTkFrame):
             self._status_label.configure(text="Off")
         
         # Color preview
-        if self.bulb.is_on and self.bulb.color:
+        if self.bulb.is_on and has_rgb:
             r, g, b = self.bulb.color
             self._color_preview.configure(fg_color=f"#{r:02x}{g:02x}{b:02x}")
         elif self.bulb.is_on and self.bulb.color_temp:
