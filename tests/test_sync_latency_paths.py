@@ -60,23 +60,44 @@ def _run_two_frames(monkeypatch, frame_diff):
         OptimizedCaptureConfig(use_gpu=False, adaptive_fps=False, smoothing=0.6, predictive_smoothing=False),
     )
     frames = iter([{"all": (255, 20, 0)}, {"all": (0, 40, 255)}])
+    captures = []
 
     def record(colors):
         updates.append(dict(colors))
         if len(updates) == 2:
             engine._running = False
 
+    def capture():
+        captures.append(1)
+        if len(captures) > 2:
+            # Out of frames: stop instead of looping on StopIteration forever.
+            engine._running = False
+        return np.zeros((8, 8, 3), dtype=np.uint8)
+
     def update(_frame):
         engine._motion_detector.last_diff = frame_diff
         engine._motion_detector.last_scene_cut = False
         return 0.0
 
-    monkeypatch.setattr(engine, "_capture_frame", lambda: np.zeros((8, 8, 3), dtype=np.uint8))
+    class NoWaitPacer:
+        def sleep(self, seconds):
+            pass
+
+        def close(self):
+            pass
+
+    # Smooth as one 30 FPS frame regardless of how fast the un-paced loop runs,
+    # so the result does not depend on the host's timer resolution.
+    target_smoothing = engine._target_smoothing
+    monkeypatch.setattr(engine, "_target_smoothing", lambda motion, _dt: target_smoothing(motion, 1.0 / 30.0))
+    monkeypatch.setattr(engine, "_capture_frame", capture)
     monkeypatch.setattr(engine, "_extract_colors", lambda _frame: next(frames))
     monkeypatch.setattr(engine._motion_detector, "update", update)
+    monkeypatch.setattr(sync_module, "FramePacer", NoWaitPacer)
     monkeypatch.setattr(sync_module.time, "sleep", lambda duration: None)
     engine._running = True
     engine._sync_loop()
+    assert len(updates) == 2, updates
     return updates, engine.debug_snapshot
 
 

@@ -81,3 +81,22 @@ def test_sync_loop_releases_pacer_after_worker_error(monkeypatch):
         engine._sync_loop()
     assert pacer.closed
     assert engine._frame_pacer is None
+
+
+def test_darwin_wait_steps_down_to_the_deadline_without_one_long_sleep(monkeypatch):
+    now = [0.0]
+    sleeps = []
+
+    def fake_sleep(seconds):
+        sleeps.append(seconds)
+        # Model macOS timer slack: every sleep overshoots by 10% + 0.2 ms.
+        now[0] += seconds * 1.1 + 0.0002 if seconds else 0.0001
+
+    monkeypatch.setattr(frame_pacer.sys, "platform", "darwin")
+    monkeypatch.setattr(frame_pacer.time, "perf_counter", lambda: now[0])
+    monkeypatch.setattr(frame_pacer.time, "sleep", fake_sleep)
+    pacer = frame_pacer.FramePacer()
+    pacer.sleep(0.036)
+    assert 0.036 <= now[0] < 0.0362
+    assert max(sleeps) <= 0.018
+    assert len(sleeps) < 40
