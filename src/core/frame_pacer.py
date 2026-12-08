@@ -1,10 +1,20 @@
-"""Short frame waits with a Windows high-resolution timer when available."""
+"""Short frame waits with a Windows high-resolution timer when available.
+
+macOS adds timer slack to every sleep (measured ~+0.7 ms on 3 ms and ~+4-7 ms
+on 36 ms waits, for nanosleep and mach_wait_until alike, at any thread QoS),
+which turns a 30 FPS loop into ~25 FPS. There the wait is split into shrinking
+sleeps that each cover half the remaining time, then a sub-millisecond yield
+loop, so it lands on the deadline for about 1 ms of CPU per wait.
+"""
 
 from __future__ import annotations
 
 import math
 import sys
 import time
+
+# Below this much remaining time a sleep overshoots by more than it waits.
+_DARWIN_SPIN_S = 0.001
 
 
 class _WindowsHighResolutionTimer:
@@ -45,6 +55,17 @@ class _WindowsHighResolutionTimer:
             self._kernel.CloseHandle(handle)
 
 
+def _darwin_precise_sleep(seconds: float) -> None:
+    deadline = time.perf_counter() + seconds
+    while True:
+        remaining = deadline - time.perf_counter()
+        if remaining <= 0:
+            return
+        # Slack grows with the request, so half the remainder rarely overshoots
+        # the deadline; sleep(0) still releases the GIL while spinning.
+        time.sleep(remaining * 0.5 if remaining > _DARWIN_SPIN_S else 0)
+
+
 def _make_timer():
     if sys.platform != "win32":
         return None
@@ -64,7 +85,10 @@ class FramePacer:
         if seconds <= 0:
             return
         if self._timer is None:
-            time.sleep(seconds)
+            if sys.platform == "darwin":
+                _darwin_precise_sleep(seconds)
+            else:
+                time.sleep(seconds)
             return
         start = time.perf_counter()
         try:
